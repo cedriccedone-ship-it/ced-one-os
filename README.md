@@ -3,7 +3,13 @@
 CED-ONE is a provider-independent AI Operating System foundation. Trading is Proof #1,
 governed through Mission Control; Core and Trading evolve together.
 
-The current implementation provides one local Mission Control pipeline, explicit policies and executors, task lifecycle validation, optional durable mission archives, and factual trading analysis. Memory currently stores historical missions only; general context retrieval is not implemented. Core, communication, and generic integration packages remain placeholders. There are no live data feeds, broker connections, external AI calls, or trading execution.
+The current implementation provides one local Mission Control pipeline, explicit policies and executors, task lifecycle validation, durable mission archives, and a bounded Core analysis workflow. A structured XAUUSD goal becomes six governed tasks: causal facts, market interpretation, strategy eligibility, native setup assessment, independent reconstruction and an explained report. Historical missions can be explicitly retrieved and referenced in a fresh mission. This workflow is deterministic; general context memory, model-driven specialists, live data feeds, broker connections and trading execution are not implemented.
+
+Submit a bounded product mission with `scripts/local_analysis_mission.py run`.
+Its required intake, histories, native strategy profiles and explicit host policy
+opt-in are documented in the [product workflow guide](docs/product_analysis_mission.md).
+The guide also records new implementation decisions, remaining blueprint gaps and
+the distinction between verified research output and trading permission.
 
 ## Run locally
 
@@ -128,7 +134,12 @@ See the [execution contract](docs/system_architecture.md#governed-strategy-candi
 
 ## Execution contract
 
-`MissionControlService` is the official entrypoint. `MissionControlFlow` and `MissionControlOrchestrator` are compatibility wrappers around the same service. Their `handle_request(...)` signature is retained; constructors accept optional `runtime` and `policy` dependencies.
+`MissionControlService` is the official capability entrypoint. Its additive
+`CoreMissionControlService.handle_mission(...)` entrypoint orchestrates the bounded
+product workflow by making separately governed calls to that same service.
+`MissionControlFlow` and `MissionControlOrchestrator` are compatibility wrappers.
+Their `handle_request(...)` signature is retained; constructors accept optional
+`runtime` and `policy` dependencies.
 
 Register executors with `LocalExecutionRuntime.register(contract, executor)`. Each executor receives a `SpecialistExecutionContract` and returns a dictionary validated against its capability contract. The request's `context` supplies that input dictionary. Runtime implementations do not determine task completion.
 
