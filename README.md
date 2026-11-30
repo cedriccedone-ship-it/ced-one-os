@@ -3,7 +3,17 @@
 CED-ONE is a provider-independent AI Operating System foundation. Trading is Proof #1,
 governed through Mission Control; Core and Trading evolve together.
 
-The current implementation provides one local Mission Control pipeline, explicit policies and executors, task lifecycle validation, durable mission archives, and a bounded Core analysis workflow. A structured XAUUSD goal becomes six governed tasks: causal facts, market interpretation, strategy eligibility, native setup assessment, independent reconstruction and an explained report. Historical missions can be explicitly retrieved and referenced in a fresh mission. This workflow is deterministic; general context memory, model-driven specialists, live data feeds, broker connections and trading execution are not implemented.
+The current implementation provides one local Mission Control pipeline, explicit policies and executors, task lifecycle validation, durable mission archives, and a bounded Core analysis workflow. A structured XAUUSD goal becomes six governed tasks: causal facts, market interpretation, strategy eligibility, native setup assessment, independent reconstruction and an explained report. Historical missions can be explicitly retrieved and referenced in a fresh mission. The native analysis workflow is deterministic; general context memory, live data feeds, broker connections and trading execution are not implemented.
+
+The additive [Core intelligence interface](docs/core_intelligence.md) accepts ordinary
+language through an explicitly authorized model adapter, asks for missing values,
+proposes a registered goal plan and executes it only after confirmation. It reuses
+the existing analysis and archive pipeline. In an owner-confirmed live smoke test,
+OpenAI Responses with `gpt-6.1-terra` successfully interpreted a Dutch XAUUSD
+request and produced a valid clarification question. This does not establish
+complete live Trading analysis, full CED-One autonomy, economic profitability or
+general reliability of natural-language interpretation. Further paid provider
+tests require separate approval.
 
 Submit a bounded product mission with `scripts/local_analysis_mission.py run`.
 Its required intake, histories, native strategy profiles and explicit host policy

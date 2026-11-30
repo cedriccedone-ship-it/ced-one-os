@@ -14,10 +14,19 @@ The parent and child missions use the existing durable archive. History selectio
 requires an explicit mission ID and record hash; a continuation creates fresh tasks
 under current policy. Historical conclusions remain historical context only.
 
-All specialists in this workflow are deterministic software capabilities. Free-form
-goal reasoning, general dynamic planning, model/provider selection, personal/general
-context memory, autonomous discovery and controlled tool/model adoption remain
-unimplemented. Evaluation records shortcomings and improvement proposals without
+All specialists inside that bounded Trading workflow remain deterministic software
+capabilities. The additive [Core intelligence interface](core_intelligence.md)
+uses a real provider adapter for intent proposals, explicit clarification and
+goal-dependent selection of registered analysis or historical-reading workflows.
+All capability execution still uses the existing Mission Control pipeline. An
+owner-confirmed live smoke test with OpenAI Responses and `gpt-6.1-terra`
+successfully interpreted a Dutch XAUUSD request and produced a valid clarification
+question. Complete live Trading analysis, full CED-One autonomy, economic
+profitability and general reliability of natural-language interpretation remain
+unproven. General dynamic planning, autonomous
+model/provider selection, personal/general context memory, autonomous discovery
+and controlled tool/model adoption remain unimplemented. Evaluation records
+shortcomings and improvement proposals without
 applying changes. External approvals, live integrations and a complete account-wide
 financial Risk & Execution Gate remain unavailable.
 
