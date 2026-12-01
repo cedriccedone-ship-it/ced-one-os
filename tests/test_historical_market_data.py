@@ -6,7 +6,9 @@ import json
 import pytest
 
 from scripts.local_historical_replay import write_demo_dataset
-from ced_one.business_divisions.trading.historical_market_data import load_dataset, digest, validate_binding
+from ced_one.business_divisions.trading.historical_market_data import (
+    MAX_BYTES, MAX_YEAR_CSV_BYTES, load_dataset, read_bytes, digest, validate_binding,
+)
 
 
 @pytest.fixture
@@ -169,3 +171,85 @@ def test_invalid_window_never_rebases_strategy_evidence(export, change):
     else: starts["M30"] = "2026-01-03T00:00:00Z"
     with pytest.raises(ValueError):
         dataset.factual_input(run["T"], run["strategy_definition"], timeframe_starts=starts)
+
+
+def test_default_read_limit_accepts_boundary_and_keeps_original_error(tmp_path):
+    path = tmp_path / "bounded.bin"
+    with path.open("wb") as stream:
+        stream.truncate(MAX_BYTES)
+    assert len(read_bytes(path)) == MAX_BYTES
+    with path.open("ab") as stream:
+        stream.write(b"x")
+    with pytest.raises(ValueError, match="^Local input exceeds 16 MiB$"):
+        read_bytes(path)
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, False, None, 1.5, "16", MAX_YEAR_CSV_BYTES + 1])
+def test_invalid_byte_limits_reject_before_opening_a_file(tmp_path, limit):
+    missing = tmp_path / "not-opened"
+    with pytest.raises(ValueError, match="^Invalid local input byte limit$"):
+        read_bytes(missing, max_bytes=limit)
+    with pytest.raises(ValueError, match="^Invalid local input byte limit$"):
+        load_dataset(missing, missing, max_csv_bytes=limit)
+    assert not missing.exists()
+
+
+def test_csv_limit_is_exact_and_two_argument_call_remains_compatible(export):
+    path, manifest, *_ = export
+    original = load_dataset(path, manifest)
+    explicit = load_dataset(path, manifest, max_csv_bytes=path.stat().st_size)
+    assert explicit.histories == original.histories
+    assert explicit.dataset_sha256 == original.dataset_sha256
+    with pytest.raises(ValueError, match="^Local input exceeds configured byte limit$"):
+        load_dataset(path, manifest, max_csv_bytes=path.stat().st_size - 1)
+
+
+def test_larger_csv_requires_explicit_opt_in_and_preserves_candles(export):
+    path, manifest, *_ = export
+    original = load_dataset(path, manifest)
+    # Blank CSV lines enlarge only a disposable export, without extra candles.
+    with path.open("ab") as stream:
+        stream.write(b"\n" * (MAX_BYTES + 1 - path.stat().st_size))
+    value = json.loads(manifest.read_text())
+    value["csv_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(value))
+    with pytest.raises(ValueError, match="^Local input exceeds 16 MiB$"):
+        load_dataset(path, manifest)
+    admitted = load_dataset(path, manifest, max_csv_bytes=MAX_YEAR_CSV_BYTES)
+    assert admitted.histories == original.histories
+    assert admitted.dataset_sha256 == value["csv_sha256"]
+
+
+def test_csv_opt_in_does_not_enlarge_manifest_limit(export):
+    path, manifest, *_ = export
+    with manifest.open("ab") as stream:
+        stream.write(b" " * (MAX_BYTES + 1 - manifest.stat().st_size))
+    with pytest.raises(ValueError, match="^Local input exceeds 16 MiB$"):
+        load_dataset(path, manifest, max_csv_bytes=MAX_YEAR_CSV_BYTES)
+
+
+@pytest.mark.parametrize("mutation", ["hash", "duplicate", "ohlc", "session", "grid"])
+def test_csv_opt_in_preserves_hash_and_semantic_validation(export, mutation):
+    path, manifest, *_ = export
+    if mutation == "hash":
+        path.write_bytes(path.read_bytes() + b"\n")
+    elif mutation == "session":
+        value = json.loads(manifest.read_text())
+        value["sessions"] = []
+        manifest.write_text(json.dumps(value))
+    else:
+        def mutate(raw):
+            rows = raw.splitlines()
+            if mutation == "duplicate":
+                rows.insert(2, rows[1])
+            else:
+                fields = rows[1].split(",")
+                if mutation == "ohlc":
+                    fields[3] = "1"
+                else:
+                    fields[1] = fields[1].replace(":00Z", ":01Z")
+                rows[1] = ",".join(fields)
+            return "\n".join(rows) + "\n"
+        change_csv(export, mutate)
+    with pytest.raises(ValueError):
+        load_dataset(path, manifest, max_csv_bytes=MAX_YEAR_CSV_BYTES)

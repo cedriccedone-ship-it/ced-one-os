@@ -4,17 +4,17 @@ Host-selected local files only. No model-selected paths or parameter generation.
 Research profiles retain their original dates, windows and strategy rules.
 """
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import hashlib
 
-from ced_one.core.intelligence import GoalCapability, IntelligenceError, digest, strict_json
+from ced_one.core.intelligence import GoalCapability, IntelligenceError, digest, strict_json, safe_text
 from ced_one.core.mission import ANALYSIS_AUTHORITIES, DEFAULT_CONSTRAINTS
 from .analysis_mission import TradingAnalysisWorkflow, create_analysis_service, analysis_policy, CRITERIA, factual_input
 from .historical_market_data import load_dataset
 from .market_regime import PRIMARY_TIMEFRAMES
-from .validation import parse_timestamp
+from .validation import parse_timestamp, validate_history
 from .causal_snapshot_availability import VALID_TIMEFRAME_DURATIONS
 
 
@@ -101,6 +101,65 @@ class LocalTradingInputs:
         intake["data_source"]["sha256"] = digest(factual_input(intake, selected))
         workflow.prepare_input(intake, selected)
         return dict(slots=deepcopy(slots), intake=intake, histories=selected, profiles=profiles)
+
+    def preflight(self, slots):
+        """Read-only input checks, without market interpretation or a mission.
+
+        READY refers only to the registered history grids and product bounds.
+        It cannot establish resolved market structure or strategy suitability.
+        """
+        try:
+            if type(slots) is not dict or set(slots) != {"subject", "local_time", "timezone", "source_id", "profile_id"}:
+                raise IntelligenceError("INVALID_PREPARATION_SLOTS")
+            for value in slots.values():
+                safe_text(value, 256)
+            prepared = self.prepare(slots)
+            boundary = parse_timestamp(prepared["intake"]["evaluation_time"])
+            coverage, periods = {}, []
+            for profile in prepared["profiles"]:
+                definition = profile["strategy_definition"]
+                founding = parse_timestamp(definition["configuration"]["founding_start"])
+                periods.append(dict(direction=definition["direction"],
+                    evaluation_start=founding.isoformat().replace("+00:00", "Z"),
+                    evaluation_end=(founding + timedelta(minutes=180)).isoformat().replace("+00:00", "Z")))
+            for tf in PRIMARY_TIMEFRAMES:
+                rows = prepared["histories"][tf]
+                if validate_history(rows, allow_empty=True):
+                    raise IntelligenceError("INVALID_LOCAL_CANDLE_HISTORY")
+                duration = VALID_TIMEFRAME_DURATIONS[tf]
+                timestamps = [parse_timestamp(row["timestamp"]) for row in rows]
+                required = set()
+                # Same configured grids used by native strategy selection. Each
+                # profile domain is already bounded to 512 candles by prepare().
+                for profile in prepared["profiles"]:
+                    cursor = parse_timestamp(profile["strategy_definition"]["configuration"]["history_starts"][tf])
+                    while cursor + duration <= boundary:
+                        required.add(cursor)
+                        cursor += duration
+                missing = sorted(required - set(timestamps))
+                cutoff = timestamps[-1] + duration if timestamps else None
+                coverage[tf] = dict(closed_candles=len(rows), required_candles=len(required),
+                    missing_candles=len(missing),
+                    first_missing_timestamp=missing[0].isoformat().replace("+00:00", "Z") if missing else None,
+                    effective_causal_cutoff=cutoff.isoformat().replace("+00:00", "Z") if cutoff else None,
+                    source_current=cutoff is not None and boundary - cutoff < duration,
+                    history_contiguous=bool(rows) and all(b - a == duration for a, b in zip(timestamps, timestamps[1:])))
+        except IntelligenceError:
+            raise
+        except OSError:
+            raise IntelligenceError("HOST_SOURCE_UNAVAILABLE") from None
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            # Never display raw parser exceptions or source contents in the UI.
+            raise IntelligenceError("INVALID_LOCAL_SOURCE_OR_PROFILE") from None
+        ready = all(not row["missing_candles"] and row["source_current"] and row["history_contiguous"]
+                    for row in coverage.values())
+        return dict(contract="trading.input_preparation.v1", status="READY" if ready else "INCOMPLETE",
+            slots=deepcopy(slots), evaluation_time=prepared["intake"]["evaluation_time"],
+            inputs_sha256=digest(prepared), source_binding=prepared["intake"]["context"],
+            profile_periods=periods, coverage=coverage, financial_authority=False,
+            limitations=["Alleen bron-, profiel- en dekkingscontrole; geen strategiebeoordeling.",
+                         "Volledige candles garanderen geen opgeloste marktstructuur of geldige setup.",
+                         "Bronauthenticiteit is niet onafhankelijk vastgesteld; geen handelsbevoegdheid."])
 
     def capability(self, archive):
         def binding(slots, prepared):

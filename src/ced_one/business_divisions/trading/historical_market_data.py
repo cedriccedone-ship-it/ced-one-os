@@ -16,6 +16,7 @@ from .validation import parse_timestamp, validate_prices
 CONTRACT = "trading.historical_market_data.v1"
 ORDER = tuple(VALID_TIMEFRAME_DURATIONS)
 MAX_BYTES = 16 * 1024 * 1024
+MAX_YEAR_CSV_BYTES = 256 * 1024 * 1024
 
 
 def digest(value):
@@ -41,11 +42,14 @@ def sha(value):
         raise ValueError("Invalid SHA256")
 
 
-def read_bytes(path):
+def read_bytes(path, *, max_bytes=MAX_BYTES):
+    if type(max_bytes) is not int or not 0 < max_bytes <= MAX_YEAR_CSV_BYTES:
+        raise ValueError("Invalid local input byte limit")
     with Path(path).open("rb") as stream:
-        data = stream.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError("Local input exceeds 16 MiB")
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError("Local input exceeds 16 MiB" if max_bytes == MAX_BYTES
+                         else "Local input exceeds configured byte limit")
     return data
 
 
@@ -168,8 +172,10 @@ class HistoricalDataset:
                 if at-timedelta(minutes=1) <= parse_timestamp(c["timestamp"]) < at+timedelta(hours=24)]
 
 
-def load_dataset(csv_path, manifest_path):
-    raw, manifest_raw = read_bytes(csv_path), read_bytes(manifest_path)
+def load_dataset(csv_path, manifest_path, *, max_csv_bytes=MAX_BYTES):
+    # Larger research exports opt in; existing callers keep their 16 MiB bound.
+    # The same full-file hash, grid, duplicate, session and OHLC checks apply.
+    raw, manifest_raw = read_bytes(csv_path, max_bytes=max_csv_bytes), read_bytes(manifest_path)
     manifest_text = manifest_raw.decode("utf-8")
     m = validate_manifest(json_text(manifest_text))
     identity = hashlib.sha256(raw).hexdigest()

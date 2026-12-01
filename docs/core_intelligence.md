@@ -141,6 +141,62 @@ The plan pins source/profile hashes and prepared inputs; they are rechecked befo
 execution. Source files are read only. Use a separate archive, never an original
 research output directory or a source file.
 
+### Local preparation before a model request (Slice 1B)
+
+When a Trading source is registered, the interactive interface first asks for an
+explicit local evaluation time and IANA timezone. `--local-time` and `--timezone`
+may supply these choices. Preparation uses the existing JSON or CSV importer,
+native profile validation, 180-minute evaluation bound and 512-candle history
+bound. It reads files without running market interpretation, a strategy assessment,
+Mission Control tasks or a model. It does not create or alter profiles.
+
+The preview identifies the UTC evaluation time, registered profile periods,
+source/profile hashes and per-timeframe closed-candle coverage. `READY` means only
+that these input checks passed. It does not establish strategy eligibility,
+resolved market structure, source authenticity, profitability or trading permission.
+Missing, stale or discontinuous histories produce `INCOMPLETE`, with missing counts
+and the first missing timestamp. They are never filled. The user can still explicitly
+request a bounded analysis of that evidence; the eventual native `UNKNOWN` outcome
+remains `INCOMPLETE`. Invalid files or an incompatible profile/time stop before the
+model request. Raw source/parser exceptions are not printed.
+
+Preparation can also run independently, without model configuration, credentials,
+network permission or an archive:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -B scripts/local_core_intelligence.py \
+  --preflight \
+  --dataset /path/to/existing/candles.csv --manifest /path/to/existing/manifest.json \
+  --profiles /path/to/existing/approved-profiles.json \
+  --source-id approved-source --profile-id approved-profile \
+  --local-time YYYY-MM-DDTHH:MM:SS --timezone Europe/Amsterdam
+```
+
+Replace the time placeholder with the intended historical time supported by the
+unchanged profile. Use `--histories` instead of `--dataset`/`--manifest` for JSON.
+The same explicit `--max-csv-mib 256` opt-in is required for a larger CSV. Exit codes
+are 0 for `READY`, 1 for `INCOMPLETE`, and 2 for invalid input/configuration.
+`--preflight` cannot be combined with network or history-read modes; it creates no
+database even if `--archive` is supplied.
+
+For the interactive mission, omit `--preflight`, supply a separate `--archive` and
+the approved provider configuration, and opt in with `--allow-network`. The original
+Dutch question is preserved. `VERSTUUR` still approves only the displayed paid
+interpretation request. Inputs are rechecked after that confirmation; a change
+blocks the call. Preparation details and raw market data are not added to model
+input. Missing model arguments can be clarified in Dutch; Enter explicitly accepts
+a displayed preparation value. Supplied model values are not silently replaced.
+Before `UITVOEREN`, the interface checks and displays the inputs for the exact final
+plan, including any explicitly corrected time. Profile periods are never shifted.
+
+Both preparation reports are kept in the existing immutable session snapshots.
+The unchanged native Trading workflow, separate verifier and SQLite archive produce
+the evidence-bound result. The existing `--read` command below reads its
+mission-ID/SHA256 reference without a model or renewed execution permission.
+Offline practical-chain tests use simulated model interpretation and small synthetic
+histories. A complete live mission against the operator's approved real source and
+profile still requires separate acceptance; no paid call is part of this slice.
+
 ## Evidence, memory and failure handling
 
 The final explanation is deterministic text projected from a separately verified
