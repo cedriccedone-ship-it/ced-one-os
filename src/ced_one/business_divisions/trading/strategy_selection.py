@@ -13,6 +13,9 @@ from .market_regime import (
 )
 from .validation import parse_timestamp
 from .causal_snapshot_availability import VALID_TIMEFRAME_DURATIONS
+from .specialist_contracts import (bind_specialist, evidence_checks, specialist_input,
+                                   readonly_assessment)
+from .market_regime import validate_market_bundle
 
 CONTRACT = "trading.strategy_selection.v1"
 RULE_VERSION = "explicit_strategy_eligibility_v1"
@@ -26,10 +29,81 @@ results. New registrations cannot claim independent validation in this version.
 """
     def __init__(self):
         self._entries: dict[str, str] = {}
+        self._specialists = {}
+
+    def register_specialist(self, *, adapter, profile):
+        """Independent contract in this registry, without implicit top-down policy.
+
+        This grants no Mission Control permission and installs no execution route.
+        The legacy register() API retains its explicit top-down descriptor rules.
+        """
+        binding = bind_specialist(adapter, profile)
+        if canonical(bind_specialist(adapter, binding["profile"])) != canonical(binding):
+            raise ValueError("Specialist normalization and requirements must be stable on rebinding.")
+        from .xauusd_causal_liquidity_reversal import STRATEGY_ID
+        if adapter.specialist_id == STRATEGY_ID:
+            raise ValueError("Strategy #1 requires its compatibility registration and eligibility rules.")
+        for owner, stored in self._specialists.values():
+            previous = json.loads(stored)
+            if (previous["specialist_id"], previous["specialist_version"]) == (
+                    binding["specialist_id"], binding["specialist_version"]):
+                if owner != adapter:
+                    raise ValueError("A specialist version cannot bind conflicting native owners.")
+        entry = dict(strategy_id=adapter.specialist_id, strategy_version=adapter.specialist_version,
+                     direction=None, definition_sha256=None, specialist_binding=binding,
+                     validation_status="RESEARCH_ONLY_NOT_INDEPENDENTLY_VALIDATED",
+                     authority=dict(AUTHORITY), execution=False)
+        key = "strategy_registration_" + digest(entry)
+        if key in self._entries:
+            raise ValueError("Duplicate specialist registration.")
+        self._entries[key] = canonical(dict(registration_id=key, **entry))
+        self._specialists[key] = (adapter, canonical(binding))
+        return key
+
+    def specialist_bindings(self):
+        return {key: json.loads(value[1]) for key, value in sorted(self._specialists.items())}
+
+    def _specialist_input(self, registration_id, bundle, profile_sha256):
+        if registration_id not in self._specialists:
+            raise ValueError("Registration has no bound specialist evaluator/verifier.")
+        adapter, stored = self._specialists[registration_id]
+        binding = json.loads(stored)
+        if profile_sha256 != binding["profile_sha256"]:
+            raise ValueError("Specialist profile binding mismatch.")
+        if canonical(bind_specialist(adapter, binding["profile"])) != stored:
+            raise ValueError("Specialist owner/configuration binding changed.")
+        validate_market_bundle(bundle)
+        entry = json.loads(self._entries[registration_id])
+        if "specialist_binding" not in entry:
+            from .market_regime import interpret_market
+            selected = select_strategies(interpret_market(bundle), bundle, self)
+            ready = registration_id in selected["eligible_registration_ids"]
+        else:
+            ready = all(check["status"] == "PASS" for check in evidence_checks(binding, bundle))
+        if not ready:
+            raise ValueError("Specialist evidence is insufficient; assessment is not permitted.")
+        return adapter, specialist_input(binding, bundle)
+
+    def evaluate_specialist(self, registration_id, bundle, *, profile_sha256):
+        """Native analysis only; application execution still requires governance."""
+        adapter, value = self._specialist_input(registration_id, bundle, profile_sha256)
+        return readonly_assessment(adapter.evaluate(value))
+
+    def verify_specialist(self, registration_id, result, bundle, *, profile_sha256):
+        adapter, value = self._specialist_input(registration_id, bundle, profile_sha256)
+        checked = readonly_assessment(result)
+        if adapter.verify(deepcopy(checked), value) is not True:
+            raise ValueError("Specialist verification did not explicitly pass.")
+        return checked
 
     def register(self, *, strategy_id, strategy_version, direction, accepted_regimes,
                  required_timeframes, required_facts, design_scope, invalidations,
                  evidence_requirements, native_definition=None):
+        """Legacy top-down compatibility descriptor (including H4 direction).
+
+        New independent specialists use register_specialist(). This API and its
+        serialized identities remain unchanged for existing callers/archives.
+        """
         if not all(type(v) is str and v.strip() for v in (
                 strategy_id, strategy_version, design_scope)):
             raise ValueError("Strategy identity/version and design scope must be explicit.")
@@ -79,11 +153,17 @@ results. New registrations cannot claim independent validation in this version.
         return [json.loads(self._entries[key]) for key in sorted(self._entries)]
 
 
-def register_strategy_one(registry, native_definition):
+def register_strategy_one(registry, native_definition, *, profile=None):
     """Register compatibility with the existing native owner, not a new variant."""
     from . import xauusd_causal_liquidity_reversal as native
     definition = native.normalize_strategy_definition(native_definition)
-    return registry.register(
+    binding = None
+    if profile is not None:
+        from .strategy_one_adapter import STRATEGY_ONE_ADAPTER
+        binding = bind_specialist(STRATEGY_ONE_ADAPTER, profile)
+        if digest(binding["profile"]["strategy_definition"]) != digest(definition):
+            raise ValueError("Strategy #1 profile/definition mismatch.")
+    key = registry.register(
         strategy_id=native.STRATEGY_ID, strategy_version=native.STRATEGY_VERSION,
         direction=definition["direction"], accepted_regimes=("TREND", "CORRECTION", "POSSIBLE_BREAKOUT"),
         required_timeframes=PRIMARY_TIMEFRAMES, required_facts=(("H4", "market_structure"),),
@@ -96,6 +176,9 @@ def register_strategy_one(registry, native_definition):
             "ELIGIBLE grants no financial permission; native assessment is still required."),
         native_definition=definition,
     )
+    if binding is not None:
+        registry._specialists[key] = (STRATEGY_ONE_ADAPTER, canonical(binding))
+    return key
 
 
 def _native_coverage(entry, bundle, boundary):
@@ -128,6 +211,16 @@ def select_strategies(interpretation, bundle, registry):
     boundary = parse_timestamp(interpretation["requested_evaluation_timestamp"])
     assessments = []
     for entry in entries:
+        if "specialist_binding" in entry:
+            checks = evidence_checks(entry["specialist_binding"], bundle)
+            eligibility = "ELIGIBLE" if all(c["status"] == "PASS" for c in checks) else "UNKNOWN"
+            assessments.append(dict(registration_id=entry["registration_id"],
+                strategy_id=entry["strategy_id"], strategy_version=entry["strategy_version"],
+                direction=None, definition_sha256=None, eligibility=eligibility,
+                specialist_binding_sha256=digest(entry["specialist_binding"]),
+                reasons=[c["reason"] for c in checks if c["status"] != "PASS"] or ["ALL_REQUIREMENTS_SATISFIED"],
+                checks=checks))
+            continue
         checks = []
         regime = interpretation["regime"]
         checks.append({"condition": "MARKET_REGIME",

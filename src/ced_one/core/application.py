@@ -36,7 +36,7 @@ class CoreMissionControlService(MissionControlService):
             raise ValueError("A product workflow must declare the result_archived success criterion.")
         self.workflow = workflow
 
-    def handle_mission(self, intake, *, timeframe_histories, previous=None):
+    def handle_mission(self, intake, *, timeframe_histories, previous=None, approved_input_sha256=None):
         if self.workflow is None:
             raise ValueError("WORKFLOW_NOT_CONFIGURED")
         received = deepcopy(intake)
@@ -74,7 +74,11 @@ class CoreMissionControlService(MissionControlService):
             if previous is not None:
                 root["historical_context"] = self.select_mission_history(previous)
                 request.context["historical_context"] = deepcopy(root["historical_context"])
-            raw = self.workflow.prepare_input(deepcopy(normalized), deepcopy(timeframe_histories))
+            approval = ({"approved_input_sha256": approved_input_sha256}
+                        if self.workflow.template.stage_groups else {})
+            raw = self.workflow.prepare_input(deepcopy(normalized), deepcopy(timeframe_histories), **approval)
+            if approval:
+                root["approved_input_sha256"] = approved_input_sha256
         except Exception as exc:
             root.update(outcome="REJECTED", errors=[f"{type(exc).__name__}: {str(exc)[:400]}"])
             return self._finish_product(request, root, RequestStatus.REJECTED, "Input or historical context binding failed.")
@@ -86,7 +90,9 @@ class CoreMissionControlService(MissionControlService):
                 # Native graph transitions enforce dependencies before any call.
                 graph.transition_task(task.task_id, S.READY)
                 graph.transition_task(task.task_id, S.ASSIGNED)
-                payload = self.workflow.input_for(step.name, deepcopy(normalized), deepcopy(raw), deepcopy(outputs))
+                references = ({"references": deepcopy(root["child_missions"])}
+                              if self.workflow.template.stage_groups else {})
+                payload = self.workflow.input_for(step.name, deepcopy(normalized), deepcopy(raw), deepcopy(outputs), **references)
                 input_sha256 = digest(payload)
                 child = super().handle_request(
                     normalized["user_goal"], business_division=plan.division,
@@ -172,7 +178,8 @@ class CoreMissionControlService(MissionControlService):
         criteria["result_archived"] = True
         try:
             evaluation = evaluate_mission(normalized, plan, graph, criterion_results=criteria,
-                                          shortcomings=(() if failure is None else (failure,)))
+                                          shortcomings=(() if failure is None else (failure,)),
+                                          template=self.workflow.template)
         except Exception as exc:
             failure = failure or f"MISSION_EVALUATION_FAILED: {type(exc).__name__}: {str(exc)[:400]}"
             evaluation = dict(contract="ced_one.core.mission_evaluation.v1", status="FAILED",

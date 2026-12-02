@@ -21,6 +21,7 @@ from .market_regime import (interpret_market, validate_market_interpretation, va
                             PRIMARY_TIMEFRAMES)
 from .strategy_selection import (StrategyRegistry, register_strategy_one, select_strategies,
                                  validate_strategy_selection)
+from .strategy_one_adapter import normalize_profile
 from .validation import parse_timestamp
 from .causal_snapshot_availability import VALID_TIMEFRAME_DURATIONS
 
@@ -114,12 +115,11 @@ class TradingAnalysisWorkflow:
         self.profiles = {}
         for value in profiles:
             strategy.exact(value, {"strategy_definition", "setup_ordinal", "entry_validity_duration_seconds"}, "Host profile")
-            normalized = native_execution._strategy_replay_profile(**deepcopy(value))
-            if normalized["setup_ordinal"] > 3:
-                raise ValueError("This product workflow supports setup ordinals zero through three.")
-            key = register_strategy_one(self.registry, normalized["strategy_definition"])
+            normalized = normalize_profile(value)
+            key = register_strategy_one(self.registry, normalized["strategy_definition"], profile=normalized)
             self.profiles[key] = normalized
         self.binding = dict(profiles=deepcopy(self.profiles), registry=self.registry.entries(),
+                            specialists=self.registry.specialist_bindings(),
                             supplemental_timeframes=list(self.supplemental_timeframes),
                             max_candles_per_timeframe=512, max_founding_elapsed_minutes=180)
 
@@ -214,8 +214,8 @@ class TradingAnalysisWorkflow:
                           as_of=interpretation["requested_evaluation_timestamp"],
                           setup_ordinal=profile["setup_ordinal"],
                           sources={tf: deepcopy(bundle["evidence"]["sources"][tf]) for tf in strategy.TIMEFRAMES})
-            diagnosed = strategy.XAUUSD_CAUSAL_LIQUIDITY_REVERSAL.analyze_with_diagnostics(native)
-            assessment = strategy.validate_strategy_assessment(diagnosed["assessment"], native)
+            diagnosed = self.registry.evaluate_specialist(registration_id, bundle, profile_sha256=digest(profile))
+            assessment = diagnosed["assessment"]
             candidate = candidate_input = formulation = None
             # Same C=T research boundary used by the existing annual scanner.
             if (assessment["status"] == "COMPLETE" and
@@ -272,11 +272,11 @@ class TradingAnalysisWorkflow:
                                   sources={tf: bundle["evidence"]["sources"][tf] for tf in strategy.TIMEFRAMES})
             if digest(row["native_input"]) != digest(expected_input):
                 raise ValueError("Native assessment input substituted.")
-            reconstructed_setup = strategy.XAUUSD_CAUSAL_LIQUIDITY_REVERSAL.analyze_with_diagnostics(expected_input)
-            native = reconstructed_setup["assessment"]
-            if (digest(native) != digest(row["native_assessment"]) or
-                    digest(reconstructed_setup["diagnostics"]) != digest(row["diagnostics"])):
-                raise ValueError("Native assessment or diagnostic trace differs from independent reconstruction.")
+            self.registry.verify_specialist(row["registration_id"],
+                dict(assessment=row["native_assessment"], diagnostics=row["diagnostics"],
+                     authority=dict(strategy.AUTHORITY), execution=False),
+                bundle, profile_sha256=digest(profile))
+            native = row["native_assessment"]
             current = (native["status"] == "COMPLETE" and
                        parse_timestamp(native["bindings"]["T1"]["available_at"]) == parse_timestamp(expected_input["as_of"]))
             if current:

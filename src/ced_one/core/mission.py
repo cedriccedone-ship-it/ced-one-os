@@ -111,13 +111,20 @@ class MissionTemplate:
     supported_success_criteria: tuple[str, ...] = SUCCESS_CRITERIA
     supported_constraints: tuple[str, ...] = DEFAULT_CONSTRAINTS
     desired_outputs: tuple[str, ...] = ("EXPLAINED_ANALYSIS",)
+    stage_groups: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not all(_text(value) for value in (self.template_id, self.version, self.division)):
             raise ValueError("Template identity must contain nonempty strings")
         if type(self.steps) is not tuple or any(type(step) is not MissionStep for step in self.steps):
             raise ValueError("Template steps must be a tuple of MissionStep values")
-        if tuple(step.name for step in self.steps) != STAGES:
+        if (type(self.stage_groups) is not tuple or len(self.stage_groups) > 2 or
+                any(type(name) is not str or re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name) is None
+                    for name in self.stage_groups) or len(set(self.stage_groups)) != len(self.stage_groups)):
+            raise ValueError("A template may declare at most two explicit, unique stage groups")
+        expected = (tuple(f"{group}.{stage}" for group in self.stage_groups for stage in STAGES) + ("report",)
+                    if self.stage_groups else STAGES)
+        if tuple(step.name for step in self.steps) != expected:
             raise ValueError("Template must declare facts, interpret, select, assess, verify, report in order")
         for step in self.steps:
             if not all(_text(value, 2048) for value in (step.description, step.specialist, step.capability)):
@@ -133,6 +140,7 @@ class MissionTemplate:
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            **({"stage_groups": list(self.stage_groups)} if self.stage_groups else {}),
             "template_id": self.template_id, "version": self.version,
             "division": self.division,
             "supported_symbols": list(self.supported_symbols),
@@ -295,6 +303,7 @@ def build_plan(
 def evaluate_mission(
     intake: dict[str, Any], plan: MissionExecutionPlan, graph: MissionTaskGraph, *,
     criterion_results: dict[str, bool | None], shortcomings: tuple[str, ...] = (),
+    template: MissionTemplate | None = None,
 ) -> dict[str, Any]:
     """Record observed outcomes; missing verification/archive evidence stays incomplete.
 
@@ -316,8 +325,9 @@ def evaluate_mission(
     if (type(shortcomings) not in {tuple, list} or len(shortcomings) > 32
             or not all(_text(item, 2048) for item in shortcomings)):
         raise ValueError("Shortcomings must contain at most 32 bounded descriptions")
+    expected_stages = tuple(step.name for step in template.steps) if template is not None else STAGES
     if (graph.mission_id != plan.request_id or graph.plan_id != plan.plan_id
-            or len(graph.tasks) != len(STAGES) or tuple(step.name for step in plan.steps) != STAGES):
+            or len(graph.tasks) != len(expected_stages) or tuple(step.name for step in plan.steps) != expected_stages):
         raise ValueError("Evaluation plan/task graph binding mismatch")
     identity = {
         key: plan.steps[0].metadata.get(key)
@@ -325,6 +335,8 @@ def evaluate_mission(
     }
     if identity["planner_rule"] != PLANNER_RULE or plan.plan_id != "plan_" + _digest(identity):
         raise ValueError("Evaluation deterministic plan identity mismatch")
+    if template is not None and identity["template_sha256"] != _digest(template.as_dict()):
+        raise ValueError("Evaluation template binding mismatch")
     for index, (task_id, task) in enumerate(graph.tasks.items()):
         step = plan.steps[index]
         expected_dependencies = [] if index == 0 else [list(graph.tasks)[index - 1]]
